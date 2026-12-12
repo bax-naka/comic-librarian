@@ -302,6 +302,27 @@ class Parse(unittest.TestCase):
         self.assertEqual(clo.work_folder_name("[x] 魔王軍第13部隊の日常 第02巻 fix"), "[x] 魔王軍第13部隊の日常")
 
 
+class MissingVolumes(unittest.TestCase):
+    """今回入れる巻と既存の最後の巻の間の抜けを知らせる（既存の途中の抜けは数えない）。"""
+
+    def test_gaps(self):
+        t = tempfile.mkdtemp()
+        try:
+            lib = os.path.join(t, "LIB")
+            for v in (1, 2, 4, 5):                                   # 第03巻は既存の途中の抜け
+                mk(lib, f"[A] 作品/[A] 作品 第0{v}巻.zip", 1)
+            d, f = clo.scan(lib)
+            works = clo.build_library(d, f)
+            new = [("[A] 作品 第08巻.zip", 1), ("[A] 作品 第06巻s.zip", 1),     # 第07巻が抜け
+                   ("[B] 新作 第01巻.zip", 1), ("[B] 新作 第04巻 雑誌寄せ集め.zip", 1),  # 新規：第02〜03巻が抜け
+                   ("[C] 揃い 第01巻.zip", 1), ("[C] 揃い 第02巻.zip", 1)]
+            items = clo.make_plan(works, new)
+            self.assertEqual(clo.missing_volumes(items, works), [("[A] 作品", [7]), ("[B] 新作", [2, 3])])
+            self.assertEqual(clo.vol_ranges([2, 3, 7, 10, 11, 12]), "第02〜03巻、第07巻、第10〜12巻")
+        finally:
+            shutil.rmtree(t)
+
+
 class ReviewGroups(unittest.TestCase):
     """要確認は作者・作品名ごとにまとめて1回だけ選ぶ。"""
 
