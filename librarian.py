@@ -237,6 +237,49 @@ def show_plan(items, out=None):
                     out.write(f"      候補{k}: {w.path}\n")
 
 
+def missing_volumes(items, works):
+    """今回入れる巻（追加・新規）と、その作品の既存の最後の巻との間で抜けている巻。
+    既存の巻の途中の抜けは数えない（毎回同じ通知になるため）。新規作品は今回の巻どうしの間だけを見る。
+    戻り値: [(作品フォルダ, [抜けている巻番号])]"""
+    have = {w.path: {v for _, _, fp in w.files for v in volumes(fp)} for w in works}
+    new = {}
+    for i in items:
+        if i.kind in ("追加", "新規") and i.dest:
+            new.setdefault(i.dest, set()).update(volumes(parse_name(split_ext(i.name)[0])))
+    out = []
+    for dest, nv in new.items():
+        if not nv:
+            continue
+        ev = have.get(dest, set())
+        base = max(ev) if ev else min(nv)
+        miss = [v for v in range(base + 1, max(nv)) if v not in ev and v not in nv]
+        if miss:
+            out.append((dest, miss))
+    return out
+
+
+def vol_ranges(vs):
+    """[3, 4, 5, 8] → 第03〜05巻、第08巻"""
+    runs, start = [], None
+    for k, v in enumerate(vs):
+        if start is None:
+            start = v
+        if k + 1 == len(vs) or vs[k + 1] != v + 1:
+            runs.append(f"第{start:02d}巻" if start == v else f"第{start:02d}〜{v:02d}巻")
+            start = None
+    return "、".join(runs)
+
+
+def show_missing(items, works, out=None):
+    out = out or sys.stdout
+    gaps = missing_volumes(items, works)
+    if gaps:
+        out.write(f"\n■ 抜けている巻（{len(gaps)}作品）：今回の巻と既存の最後の巻の間\n")
+        for dest, miss in gaps:
+            out.write(f"  {dest} … {vol_ranges(miss)}\n")
+    return gaps
+
+
 # ---------------------------------------------------------------- 実行
 def review_groups(items):
     """要確認を、作者（順不同）と作品名が同じものごとにまとめる。同じ作品の巻は候補も理由の種類も同じになる。"""
@@ -725,13 +768,16 @@ def run_command(a, ap, stamp, inp):
         ap.error("--library と --new を指定してください")
     print(f"ライブラリ: {a.library}\n新刊フォルダ: {a.new}")
     dirs, files = scan(a.library)
-    items = make_plan(build_library(dirs, files), new_files_in(a.new))
+    works = build_library(dirs, files)
+    items = make_plan(works, new_files_in(a.new))
     show_plan(items)
     if a.cmd == "plan":
+        show_missing(items, works)
         return 0
     ask_review(items, inp)
     print("\n===== 実行内容 =====")
     show_plan(items)
+    show_missing(items, works)
     if inp("\nこの内容で移動しますか？ [y/N] ").strip().lower() != "y":
         print("中止しました（何も動かしていません）")
         return 1
@@ -744,6 +790,7 @@ def run_command(a, ap, stamp, inp):
     left = sorted(n for n, _ in new_files_in(a.new))
     if left:
         print(f"新刊フォルダに残したもの（{len(left)}件）:\n  " + "\n  ".join(left))
+    show_missing([i for i in items if i.kind in ("追加", "新規")], works)
     return 0 if ng == 0 and not problems else 2
 
 
